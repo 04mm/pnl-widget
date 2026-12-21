@@ -116,7 +116,7 @@ public enum StatsFetcher {
             req.setValue(header.lowercased() == "authorization" && !key.lowercased().hasPrefix("bearer ")
                          ? "Bearer \(key)" : key, forHTTPHeaderField: header)
         }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await cookielessSession.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             throw MCPClient.MCPError.http(code, String(decoding: data, as: UTF8.self))

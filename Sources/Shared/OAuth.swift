@@ -194,7 +194,9 @@ public enum ArbitrackOAuth {
     }
 
     private static func send(_ req: URLRequest) async throws -> [String: Any] {
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        var req = req
+        req.httpShouldHandleCookies = false
+        let (data, resp) = try await cookielessSession.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
@@ -210,6 +212,18 @@ public enum ArbitrackOAuth {
         return String((0..<n).map { _ in chars.randomElement()! })
     }
 }
+
+/// A URLSession that never stores or sends cookies. Arbitrack's auth server (Better Auth) rejects
+/// POSTs that carry a cookie but no Origin header with 403 MISSING_OR_NULL_ORIGIN, its CSRF guard
+/// for browsers. A native app has no use for cookies, so it sends none.
+public let cookielessSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.httpCookieAcceptPolicy = .never
+    config.timeoutIntervalForRequest = 25
+    return URLSession(configuration: config)
+}()
 
 extension Data {
     var base64URL: String {

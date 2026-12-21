@@ -38,9 +38,7 @@ public final class MCPClient {
         self.authHeader = settings.authHeader.trimmingCharacters(in: .whitespaces)
         // No manual token entered -> use the Arbitrack OAuth sign-in.
         self.useOAuth = self.apiKey.isEmpty
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        self.session = URLSession(configuration: config)
+        self.session = cookielessSession
     }
 
     // MARK: - Public API
