@@ -4,6 +4,8 @@ An iPhone app and Home Screen widget that show your [Arbitrack](https://arbitrac
 
 Not affiliated with Arbitrack. It reads your data through Arbitrack's MCP server using your own sign-in, and is read-only (it only calls `get_pnl_summary`).
 
+The app does not log or send your Arbitrack account info to any server. All processing happens on device. 
+
 ## Install
 
 **New to this? Follow the [easy setup guide](SETUP.md).**
