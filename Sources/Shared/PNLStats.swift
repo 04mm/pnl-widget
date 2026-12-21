@@ -60,6 +60,18 @@ public enum StatsFetcher {
     }
 
     public static func fetch(settings: AppSettings) async throws -> PNLStats {
+        DebugLog.log("fetch: start (\(settings.period.rawValue), tool \(settings.toolName))")
+        do {
+            let stats = try await fetchInner(settings: settings)
+            DebugLog.log("fetch: ok net=\(stats.net) made=\(stats.made) lost=\(stats.lost) units=\(stats.units) roi=\(stats.roiPct.map { "\($0)" } ?? "nil") margin=\(stats.marginPct.map { "\($0)" } ?? "nil")")
+            return stats
+        } catch {
+            DebugLog.log("fetch: FAILED \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    private static func fetchInner(settings: AppSettings) async throws -> PNLStats {
         let payload: Any
         switch settings.mode {
         case .mcp:

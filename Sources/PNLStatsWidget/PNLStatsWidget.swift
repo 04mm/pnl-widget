@@ -24,6 +24,7 @@ struct PNLProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PNLEntry>) -> Void) {
         Task {
             let settings = AppSettings.load()
+            DebugLog.log("widget: timeline refresh (family \(context.family), app group \(DebugLog.appGroupWorks ? "ok" : "MISSING"), signed in \(ArbitrackOAuth.isSignedIn))")
             var stats: PNLStats?
             var error: String?
             do {

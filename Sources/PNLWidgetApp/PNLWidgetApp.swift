@@ -67,6 +67,8 @@ struct DashboardView: View {
                 Task { await refresh() }
             }
             .task {
+                let info = Bundle.main.infoDictionary ?? [:]
+                DebugLog.log("app: launched v\(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?")), signed in \(signedIn), app group \(DebugLog.appGroupWorks ? "ok" : "MISSING")")
                 stats = PNLStats.cached(for: settings.period)
                 if signedIn { await refresh() }
             }
@@ -164,6 +166,7 @@ struct DashboardView: View {
             if let status {
                 Text(status).font(.footnote).foregroundStyle(Theme.loss.opacity(0.9))
                     .multilineTextAlignment(.center).textSelection(.enabled)
+                CopyReportButton(compact: true).tint(Theme.inkSoft)
             }
             if let s = stats {
                 Text("Updated \(s.fetchedAt.formatted(date: .omitted, time: .shortened)) · pull to refresh")
@@ -199,6 +202,8 @@ struct DashboardView: View {
             .disabled(busy)
             if let status {
                 Text(status).font(.footnote).foregroundStyle(Theme.loss).multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                CopyReportButton(compact: true).tint(Theme.inkSoft)
             }
         }
         .padding(24)
@@ -227,14 +232,17 @@ struct DashboardView: View {
         defer { busy = false }
         do {
             let pending = try await ArbitrackOAuth.beginSignIn()
+            DebugLog.log("sign-in: opening Arbitrack login page \(pending.url.host ?? "")\(pending.url.path)")
             let callback = try await webAuth.authenticate(
                 using: pending.url,
                 callbackURLScheme: ArbitrackOAuth.callbackScheme,
                 preferredBrowserSession: .shared)
             try await ArbitrackOAuth.finishSignIn(pending, callback: callback)
+            DebugLog.log("sign-in: done, tokens saved")
             withAnimation { signedIn = true }
             status = nil
         } catch {
+            DebugLog.log("sign-in: FAILED \(String(describing: error))")
             status = error.localizedDescription
             return
         }
@@ -307,6 +315,17 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        DebugLogView()
+                    } label: {
+                        Label("Debug log", systemImage: "ladybug")
+                    }
+                    CopyReportButton()
+                } header: { Text("Troubleshooting") } footer: {
+                    Text("Copy the report and paste it to whoever is helping you. Passwords never touch this app, and tokens and login codes are blanked out of the log.")
+                }
+
+                Section {
                     DisclosureGroup("Advanced") {
                         Picker("Type", selection: $settings.mode) {
                             ForEach(ConnectionMode.allCases) { Text($0.label).tag($0) }
@@ -350,6 +369,65 @@ struct SettingsView: View {
             status = tools.isEmpty ? "Connected, but the server lists no tools." : "Connected ✓"
         } catch {
             status = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Debug log
+
+/// One-tap "copy the whole debug report" button; shows "Copied" for a moment.
+struct CopyReportButton: View {
+    var compact = false
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = DebugLog.report()
+            copied = true
+            Task {
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copied" : "Copy debug report",
+                  systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(compact ? .footnote.weight(.semibold) : .body)
+        }
+    }
+}
+
+struct DebugLogView: View {
+    @State private var text = ""
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                Text(text.isEmpty ? "Log is empty." : text)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                Color.clear.frame(height: 1).id("bottom")
+            }
+            .onAppear {
+                text = DebugLog.report()
+                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+        }
+        .navigationTitle("Debug log")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+                Menu {
+                    Button("Copy") { UIPasteboard.general.string = text }
+                    Button("Refresh") { text = DebugLog.report() }
+                    Button("Clear log", role: .destructive) {
+                        DebugLog.clear()
+                        text = DebugLog.report()
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
         }
     }
 }

@@ -86,6 +86,7 @@ public enum ArbitrackOAuth {
     }
 
     public static func beginSignIn() async throws -> PendingAuth {
+        DebugLog.log("auth: sign-in started (saved client: \(load()?.clientId != nil))")
         let id = try await clientId()
         let verifier = randomString(64)
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
@@ -110,6 +111,7 @@ public enum ArbitrackOAuth {
     public static func finishSignIn(_ pending: PendingAuth, callback: URL) async throws {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func q(_ n: String) -> String? { items.first { $0.name == n }?.value }
+        DebugLog.log("auth: browser returned \(callback.absoluteString)")
         if let err = q("error") { throw OAuthError.badCallback(q("error_description") ?? err) }
         guard q("state") == pending.state, let code = q("code") else {
             throw OAuthError.badCallback("missing code or state mismatch")
@@ -150,8 +152,10 @@ public enum ArbitrackOAuth {
         }
         guard let rt = t.refreshToken else {
             if let at = t.accessToken, !forceRefresh { return at }
+            DebugLog.log("auth: no refresh token saved, need to sign in again")
             throw OAuthError.notSignedIn
         }
+        DebugLog.log("auth: refreshing access token (forced: \(forceRefresh), expired at: \(t.expiresAt.map { "\($0)" } ?? "unknown"))")
         do {
             try await tokenRequest([
                 "grant_type": "refresh_token",
@@ -162,7 +166,11 @@ public enum ArbitrackOAuth {
         } catch {
             // The app and widget are separate processes. If the other one rotated the refresh
             // token first, ours is now spent: use the tokens it saved instead of failing.
-            if let fresh = load(), fresh.refreshToken != rt, let at = fresh.accessToken { return at }
+            if let fresh = load(), fresh.refreshToken != rt, let at = fresh.accessToken {
+                DebugLog.log("auth: refresh failed but the other process already refreshed; using its token")
+                return at
+            }
+            DebugLog.log("auth: refresh failed: \(error.localizedDescription)")
             throw error
         }
         guard let at = load()?.accessToken else { throw OAuthError.notSignedIn }
@@ -196,8 +204,21 @@ public enum ArbitrackOAuth {
     private static func send(_ req: URLRequest) async throws -> [String: Any] {
         var req = req
         req.httpShouldHandleCookies = false
-        let (data, resp) = try await cookielessSession.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let path = req.url?.path ?? "?"
+        let body = req.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        DebugLog.log("auth → \(req.httpMethod ?? "GET") \(path) body: \(body)")
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await cookielessSession.data(for: req)
+        } catch {
+            DebugLog.log("auth ✗ \(path) network error: \(error.localizedDescription)")
+            throw error
+        }
+        let http = resp as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        let ray = http?.value(forHTTPHeaderField: "cf-ray").map { " cf-ray=\($0)" } ?? ""
+        DebugLog.log("auth ← \(code) \(path)\(ray) body: \(DebugLog.snippet(data))")
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
             let msg = (json["error_description"] as? String) ?? (json["error"] as? String)

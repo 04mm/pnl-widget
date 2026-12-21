@@ -142,11 +142,22 @@ public final class MCPClient {
         let id = nextId
         nextId += 1
         let req = try makeRequest(body: ["jsonrpc": "2.0", "id": id, "method": method, "params": params])
-        let (data, response) = try await session.data(for: req)
+        let paramText = (try? JSONSerialization.data(withJSONObject: params))
+            .map { String(decoding: $0, as: UTF8.self) } ?? ""
+        DebugLog.log("mcp → \(method) \(url.host ?? "")\(url.path) params: \(paramText.prefix(200)) auth: \(apiKey.isEmpty ? "none" : "bearer")")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            DebugLog.log("mcp ✗ \(method) network error: \(error.localizedDescription)")
+            throw error
+        }
         let http = response as? HTTPURLResponse
         if let sid = http?.value(forHTTPHeaderField: "Mcp-Session-Id") { sessionId = sid }
         let status = http?.statusCode ?? 0
         let text = String(decoding: data, as: UTF8.self)
+        DebugLog.log("mcp ← \(status) \(method) [\(http?.value(forHTTPHeaderField: "Content-Type") ?? "")] body: \(DebugLog.snippet(data, max: method == "tools/call" ? 1500 : 400))")
         guard (200..<300).contains(status) else { throw MCPError.http(status, text) }
 
         // Collect candidate JSON-RPC messages from either a JSON body or SSE "data:" lines.
