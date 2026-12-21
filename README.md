@@ -7,14 +7,15 @@ Not affiliated with Arbitrack. It reads your data through Arbitrack's MCP server
 ## Install
 
 1. Download `PNLWidget.ipa` from the latest [release](../../releases/latest).
-2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io), signing with your Apple ID.
-   - The widget needs an App Group to share your sign-in with the app. SideStore and AltStore register one even on a free Apple ID (the app asks for it via `ALTAppGroups`).
-   - **Sideloadly with a free Apple ID does not grant App Groups:** the app works, but the widget shows "Widget can't see the app's data". Sideloadly with a paid developer account works.
-3. On the iPhone, trust the app: Settings → General → VPN & Device Management.
+2. Sign and install it. **Recommended: KSign with a certificate from [muacert.com](https://muacert.com)** (tested, widget works).
+   - Keep any "remove plugins/extensions" option off: the widget is an extension.
+   - These certificates don't include an App Group, so the app and widget share your sign-in through the certificate's Keychain group instead. The debug report's `shared storage` line should say `shared Keychain (…) -> widget can see app data`.
+   - Other options: [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID (they register the App Group via `ALTAppGroups`). **Sideloadly with a free Apple ID does not work for the widget:** the app runs, but the widget shows "Widget can't see the app's data".
+3. If iOS asks, trust the app: Settings → General → VPN & Device Management.
 4. Open the app, tap **Sign in with Arbitrack** and log in on Arbitrack's page. The app never sees your password.
 5. Add the widget: long-press the Home Screen → **+** → **PNL**. Small, medium and Lock Screen sizes are available.
 
-With a free Apple ID, sideloaded apps expire after 7 days; reinstall to renew.
+With a free Apple ID (SideStore/AltStore), apps expire after 7 days; reinstall to renew. A muacert certificate lasts as long as the certificate does.
 
 ## Troubleshooting
 
