@@ -1,0 +1,370 @@
+import SwiftUI
+import WidgetKit
+import AuthenticationServices
+import Shared
+
+@main
+struct PNLWidgetApp: App {
+    var body: some Scene {
+        WindowGroup {
+            DashboardView().preferredColorScheme(.dark)
+        }
+    }
+}
+
+// MARK: - Dashboard
+
+struct DashboardView: View {
+    @State private var settings = AppSettings.load()
+    @State private var stats: PNLStats?
+    @State private var status: String?
+    @State private var busy = false
+    @State private var signedIn = ArbitrackOAuth.isSignedIn
+    @State private var showSettings = false
+    @Environment(\.webAuthenticationSession) private var webAuth
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background(net: stats?.net).ignoresSafeArea()
+                    .animation(.easeInOut(duration: 0.6), value: stats?.net ?? 0 >= 0)
+
+                ScrollView {
+                    VStack(spacing: 18) {
+                        periodToggle
+                        if signedIn || !settings.apiKey.isEmpty {
+                            heroCard
+                            statGrid
+                            footer
+                        } else {
+                            signInCard
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 40)
+                }
+                .refreshable { await refresh() }
+            }
+            .navigationTitle("PNL")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: {
+                        Image(systemName: "gearshape.fill").foregroundStyle(Theme.inkSoft)
+                    }
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(settings: $settings, signedIn: $signedIn, signIn: signIn)
+                    .presentationDetents([.large])
+            }
+            .onChange(of: settings) { _, new in
+                new.save()
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+            .onChange(of: settings.period) { _, _ in
+                stats = PNLStats.cached(for: settings.period)
+                Task { await refresh() }
+            }
+            .task {
+                stats = PNLStats.cached(for: settings.period)
+                if signedIn { await refresh() }
+            }
+        }
+        .tint(Theme.profit)
+    }
+
+    // MARK: Pieces
+
+    private var periodToggle: some View {
+        HStack(spacing: 4) {
+            ForEach(StatsPeriod.allCases) { p in
+                Button {
+                    withAnimation(.spring(duration: 0.3)) { settings.period = p }
+                } label: {
+                    Text(p.label)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(settings.period == p ? Color.black : Theme.inkSoft)
+                        .background {
+                            if settings.period == p {
+                                Capsule().fill(Color.white)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+    }
+
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(settings.period == .day ? "NET PROFIT TODAY" : "NET PROFIT THIS MONTH")
+                    .font(.system(size: 11, weight: .bold)).tracking(1.4)
+                    .foregroundStyle(Theme.inkFaint)
+                Spacer()
+                if busy { ProgressView().controlSize(.small).tint(Theme.inkSoft) }
+            }
+            if let s = stats {
+                Text(money(s.net, settings.currencySymbol))
+                    .font(.system(size: 52, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.tint(for: s.net))
+                    .minimumScaleFactor(0.4).lineLimit(1)
+                    .contentTransition(.numericText(value: s.net))
+                HStack(spacing: 8) {
+                    PercentPill("ROI", s.roi, size: 14)
+                    PercentPill("Margin", s.margin, size: 14)
+                }
+                KeepBar(made: s.made, lost: s.lost).padding(.top, 6)
+            } else {
+                Text(busy ? "Loading…" : "No data yet")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.inkSoft)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    private var statGrid: some View {
+        HStack(spacing: 12) {
+            statTile("Made", stats.map { money($0.made, settings.currencySymbol, compact: true) } ?? "--",
+                     "arrow.up.right", Theme.profit)
+            statTile("Lost", stats.map { money($0.lost, settings.currencySymbol, compact: true) } ?? "--",
+                     "arrow.down.right", Theme.loss)
+            statTile("Units", stats.map { "\($0.units)" } ?? "--", "shippingbox.fill", Theme.units)
+        }
+    }
+
+    private func statTile(_ label: String, _ value: String, _ icon: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold)).foregroundStyle(color)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(color.opacity(0.16)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1)
+                    .foregroundStyle(Theme.inkFaint)
+                Text(value).font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.5)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(Theme.loss.opacity(0.9))
+                    .multilineTextAlignment(.center).textSelection(.enabled)
+            }
+            if let s = stats {
+                Text("Updated \(s.fetchedAt.formatted(date: .omitted, time: .shortened)) · pull to refresh")
+                    .font(.footnote).foregroundStyle(Theme.inkFaint)
+            }
+            Text("Add the widget: long-press your Home Screen → + → PNL")
+                .font(.caption).foregroundStyle(Theme.inkFaint).padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var signInCard: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "chart.line.uptrend.xyaxis")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(Theme.profit)
+                .frame(width: 84, height: 84)
+                .background(Circle().fill(Theme.profit.opacity(0.14)))
+            Text("Connect Arbitrack").font(.system(size: 24, weight: .bold, design: .rounded))
+            Text("Sign in with the Arbitrack account whose numbers you want on the widget. You log in on Arbitrack's own page; this app never sees the password.")
+                .font(.subheadline).foregroundStyle(Theme.inkSoft).multilineTextAlignment(.center)
+            Button {
+                Task { await signIn() }
+            } label: {
+                HStack {
+                    if busy { ProgressView().tint(.black) }
+                    Text("Sign in with Arbitrack").font(.system(size: 16, weight: .bold, design: .rounded))
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 14)
+                .foregroundStyle(.black)
+                .background(Capsule().fill(Theme.profit))
+            }
+            .disabled(busy)
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(Theme.loss).multilineTextAlignment(.center)
+            }
+        }
+        .padding(24)
+        .glassCard()
+        .padding(.top, 30)
+    }
+
+    // MARK: Actions
+
+    private func refresh() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let fresh = try await StatsFetcher.fetch(settings: settings)
+            withAnimation(.spring(duration: 0.5)) { stats = fresh }
+            status = nil
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch {
+            stats = PNLStats.cached(for: settings.period)
+            status = error.localizedDescription
+        }
+    }
+
+    func signIn() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let pending = try await ArbitrackOAuth.beginSignIn()
+            let callback = try await webAuth.authenticate(
+                using: pending.url,
+                callbackURLScheme: ArbitrackOAuth.callbackScheme,
+                preferredBrowserSession: .shared)
+            try await ArbitrackOAuth.finishSignIn(pending, callback: callback)
+            withAnimation { signedIn = true }
+            status = nil
+        } catch {
+            status = error.localizedDescription
+            return
+        }
+        busy = false
+        await refresh()
+    }
+}
+
+// MARK: - Settings sheet
+
+struct SettingsView: View {
+    @Binding var settings: AppSettings
+    @Binding var signedIn: Bool
+    let signIn: () async -> Void
+    @State private var tools: [MCPClient.Tool] = []
+    @State private var status: String?
+    @State private var busy = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if signedIn {
+                        Label("Signed in to Arbitrack", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(Theme.profit)
+                        Button("Sign out", role: .destructive) {
+                            ArbitrackOAuth.signOut()
+                            signedIn = false
+                            WidgetCenter.shared.reloadAllTimelines()
+                        }
+                    } else {
+                        Button("Sign in with Arbitrack") { Task { await signIn() } }
+                    }
+                } header: { Text("Account") } footer: {
+                    Text("Read-only: the app only calls Arbitrack's get_pnl_summary tool.")
+                }
+
+                Section {
+                    TextField("Tool name", text: $settings.toolName)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(.body.monospaced())
+                    Button(busy ? "Checking…" : "Check connection & list tools") {
+                        Task { await loadTools() }
+                    }
+                    .disabled(busy)
+                    ForEach(tools) { tool in
+                        Button { settings.toolName = tool.name } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(tool.name).font(.callout.monospaced())
+                                    if !tool.description.isEmpty {
+                                        Text(tool.description).font(.caption)
+                                            .foregroundStyle(.secondary).lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                if tool.name == settings.toolName {
+                                    Image(systemName: "checkmark").foregroundStyle(Theme.profit)
+                                }
+                            }
+                        }
+                        .tint(.primary)
+                    }
+                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                } header: { Text("Stats tool") }
+
+                Section("Display") {
+                    TextField("Currency symbol", text: $settings.currencySymbol)
+                }
+
+                Section {
+                    DisclosureGroup("Advanced") {
+                        Picker("Type", selection: $settings.mode) {
+                            ForEach(ConnectionMode.allCases) { Text($0.label).tag($0) }
+                        }
+                        TextField("Server URL", text: $settings.serverURL)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        SecureField("Manual token (overrides sign-in)", text: $settings.apiKey)
+                        TextField("Auth header", text: $settings.authHeader)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Reset to Arbitrack defaults") {
+                            let period = settings.period
+                            settings = AppSettings()
+                            settings.period = period
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private func loadTools() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let client = try MCPClient(settings: settings)
+            try await client.connect()
+            tools = try await client.listTools()
+            if !tools.contains(where: { $0.name == settings.toolName }),
+               let guess = tools.first(where: { t in
+                   let s = (t.name + " " + t.description).lowercased()
+                   return ["pnl", "p&l", "profit"].contains { s.contains($0) }
+               }) {
+                settings.toolName = guess.name
+            }
+            status = tools.isEmpty ? "Connected, but the server lists no tools." : "Connected ✓"
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Styling helper
+
+extension View {
+    func glassCard() -> some View {
+        background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                )
+        )
+    }
+}

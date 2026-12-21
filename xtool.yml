@@ -1,0 +1,11 @@
+version: 1
+bundleID: dev.pnlwidget.app
+product: PNLWidgetApp
+infoPath: Support/App-Info.plist
+entitlementsPath: Support/App.entitlements
+iconPath: Support/AppIcon.png
+extensions:
+- product: PNLStatsWidget
+  bundleID: dev.pnlwidget.app.widget
+  infoPath: Support/Widget-Info.plist
+  entitlementsPath: Support/Widget.entitlements
