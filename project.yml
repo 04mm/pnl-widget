@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "5"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
@@ -38,6 +38,8 @@ targets:
       path: Generated/Widget-Info.plist
       properties:
         CFBundleDisplayName: PNL
+        # SideStore/AltStore read this to register (and rename) the App Group on free Apple IDs.
+        ALTAppGroups: [group.dev.pnlwidget.app]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
@@ -62,6 +64,8 @@ targets:
       path: Generated/App-Info.plist
       properties:
         CFBundleDisplayName: PNL Widget
+        # SideStore/AltStore read this to register (and rename) the App Group on free Apple IDs.
+        ALTAppGroups: [group.dev.pnlwidget.app]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}

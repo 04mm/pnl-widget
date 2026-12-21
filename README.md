@@ -7,7 +7,9 @@ Not affiliated with Arbitrack. It reads your data through Arbitrack's MCP server
 ## Install
 
 1. Download `PNLWidget.ipa` from the latest [release](../../releases/latest).
-2. Install it with [Sideloadly](https://sideloadly.io) (Windows or Mac) or AltStore, signing with your Apple ID.
+2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io), signing with your Apple ID.
+   - The widget needs an App Group to share your sign-in with the app. SideStore and AltStore register one even on a free Apple ID (the app asks for it via `ALTAppGroups`).
+   - **Sideloadly with a free Apple ID does not grant App Groups:** the app works, but the widget shows "Widget can't see the app's data". Sideloadly with a paid developer account works.
 3. On the iPhone, trust the app: Settings → General → VPN & Device Management.
 4. Open the app, tap **Sign in with Arbitrack** and log in on Arbitrack's page. The app never sees your password.
 5. Add the widget: long-press the Home Screen → **+** → **PNL**. Small, medium and Lock Screen sizes are available.
