@@ -6,6 +6,8 @@ Not affiliated with Arbitrack. It reads your data through Arbitrack's MCP server
 
 ## Install
 
+**New to this? Follow the [easy setup guide](SETUP.md).**
+
 1. Download `PNLWidget.ipa` from the latest [release](../../releases/latest).
 2. Sign and install it. **Recommended: KSign with a certificate from [muacert.com](https://muacert.com)** (tested, widget works).
    - Keep any "remove plugins/extensions" option off: the widget is an extension.
