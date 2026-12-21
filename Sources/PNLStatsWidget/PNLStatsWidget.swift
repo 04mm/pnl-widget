@@ -135,7 +135,7 @@ struct PNLWidgetView: View {
                  : entry.error == nil ? "Open the app to sign in" : "Couldn't load")
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
             if SharedStore.backend == .local {
-                Text("Sideloadly with a free Apple ID can't share data with widgets. Install with SideStore or AltStore instead.")
+                Text("The signing certificate didn't allow shared storage. Open the app → gear → Copy debug report.")
                     .font(.system(size: 10)).foregroundStyle(Theme.inkSoft).lineLimit(3)
             }
             if let e = entry.error, SharedStore.backend != .local {

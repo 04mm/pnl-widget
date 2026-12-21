@@ -148,6 +148,9 @@ struct DashboardView: View {
                     PercentPill("Margin", s.margin, size: 14)
                 }
                 KeepBar(made: s.made, lost: s.lost).padding(.top, 6)
+                if let ex = s.excludedRevenue {
+                    LeftOutNote(amount: ex, currency: settings.currencySymbol)
+                }
             } else {
                 Text(busy ? "Loading…" : "No data yet")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -478,6 +481,9 @@ struct PastMonthsView: View {
                         .foregroundStyle(Theme.inkSoft).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 KeepBar(made: s.made, lost: s.lost)
+                if let ex = s.excludedRevenue {
+                    LeftOutNote(amount: ex, currency: settings.currencySymbol)
+                }
             case .failure(let e):
                 Text(e.localizedDescription).font(.footnote).foregroundStyle(Theme.loss).lineLimit(2)
             case nil:
@@ -486,6 +492,21 @@ struct PastMonthsView: View {
         }
         .padding(14)
         .glassCard()
+    }
+}
+
+/// "+$412.00 in sales not counted: no buy cost entered in Arbitrack".
+struct LeftOutNote: View {
+    let amount: Double
+    let currency: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "info.circle.fill").foregroundStyle(.yellow.opacity(0.85))
+            Text("\(money(amount, currency)) in sales not counted: Arbitrack leaves out sales with no buy cost entered (and FBM orders waiting on a label). Add buy costs in Arbitrack to include them.")
+                .foregroundStyle(Theme.inkSoft)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .padding(.top, 4)
     }
 }
 

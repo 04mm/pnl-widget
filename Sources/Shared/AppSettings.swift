@@ -63,25 +63,59 @@ public enum SharedStore {
         return .local
     }()
 
+    /// What each keychain group test returned (for the debug report), e.g. "ABC.*=ok".
+    public private(set) static var keychainProbeResults: [String] = []
+
+    /// The keychain group iOS assigns when the app doesn't name one: the first entry of the
+    /// signature's keychain-access-groups (or the app's own ID if there is none).
+    public static let defaultKeychainGroup: String? = {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                   kSecAttrService as String: service,
+                                   kSecAttrAccount as String: "__probe_default"]
+        SecItemDelete(base as CFDictionary)
+        var add = base
+        add[kSecValueData as String] = Data("probe".utf8)
+        add[kSecReturnAttributes as String] = true
+        var out: CFTypeRef?
+        guard SecItemAdd(add as CFDictionary, &out) == errSecSuccess,
+              let attrs = out as? [String: Any] else { return nil }
+        SecItemDelete(base as CFDictionary)
+        return attrs[kSecAttrAccessGroup as String] as? String
+    }()
+
     /// A keychain access group that both app and widget can use, found by test-writing to it.
+    /// Paid/shared certificates (muacert etc., signed with KSign/ESign/Feather) usually allow only
+    /// the literal catch-all group "TEAMID.*" and no App Groups. iOS matches access groups as exact
+    /// strings, so the literal "TEAMID.*" is a group the app and the widget can both use.
     public static let keychainGroup: String? = {
         var candidates: [String] = []
         for g in Provisioning.keychainGroups {
-            candidates.append(g.hasSuffix("*") ? String(g.dropLast()) + "dev.pnlwidget.shared" : g)
+            candidates.append(g)                                   // literal, e.g. "TEAMID.*"
+            if g.hasSuffix("*") { candidates.append(String(g.dropLast()) + "dev.pnlwidget.shared") }
         }
-        if let team = Provisioning.teamID { candidates.append("\(team).dev.pnlwidget.shared") }
-        for g in candidates where keychainWorks(group: g) { return g }
+        if let team = Provisioning.teamID {
+            candidates += ["\(team).*", "\(team).dev.pnlwidget.shared"]
+        }
+        // The default group is shared only when it isn't this bundle's own ID (app and widget differ).
+        if let d = defaultKeychainGroup, !d.hasSuffix(Bundle.main.bundleIdentifier ?? "\u{0}") {
+            candidates.append(d)
+        }
+        var seen = Set<String>()
+        for g in candidates where seen.insert(g).inserted {
+            let status = keychainProbe(group: g)
+            keychainProbeResults.append("\(g)=\(status == errSecSuccess ? "ok" : "err \(status)")")
+            if status == errSecSuccess { return g }
+        }
         return nil
     }()
 
     private static let service = "dev.pnlwidget.shared"
 
-    private static func keychainWorks(group: String) -> Bool {
-        let probe = "probe".data(using: .utf8)!
+    private static func keychainProbe(group: String) -> OSStatus {
         var q = baseQuery(key: "__probe", group: group)
         SecItemDelete(q as CFDictionary)
-        q[kSecValueData as String] = probe
-        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+        q[kSecValueData as String] = Data("probe".utf8)
+        return SecItemAdd(q as CFDictionary, nil)
     }
 
     private static func baseQuery(key: String, group: String) -> [String: Any] {

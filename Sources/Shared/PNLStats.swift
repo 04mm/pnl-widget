@@ -11,6 +11,8 @@ public struct PNLStats: Codable, Equatable {
     /// and it couldn't be worked out.
     public var roiPct: Double? = nil
     public var marginPct: Double? = nil
+    /// Sales Arbitrack left out of profit (no buy cost entered, or FBM orders waiting on a label).
+    public var excludedRevenue: Double? = nil
 
     public static let placeholder = PNLStats(made: 1240.50, lost: 310.25, net: 930.25, units: 42,
                                              period: .day, fetchedAt: Date(), roiPct: 142, marginPct: 75)
@@ -18,7 +20,6 @@ public struct PNLStats: Codable, Equatable {
     // MARK: Cache shared with the widget
 
     private static let cacheKey = "stats.cache.v1"
-    private static var defaults: UserDefaults { UserDefaults(suiteName: appGroupID) ?? .standard }
 
     public static func cached(for period: StatsPeriod) -> PNLStats? {
         guard let data = SharedStore.data(forKey: cacheKey + period.rawValue) else { return nil }
@@ -81,7 +82,7 @@ public enum StatsFetcher {
         DebugLog.log("fetch: start (\(period.rawValue) \(args["startDate"]!)..\(args["endDate"]!), tool \(settings.toolName))")
         do {
             let stats = try await fetchInner(settings: settings, arguments: args, period: period, cache: cache)
-            DebugLog.log("fetch: ok net=\(stats.net) made=\(stats.made) lost=\(stats.lost) units=\(stats.units) roi=\(stats.roiPct.map { "\($0)" } ?? "nil") margin=\(stats.marginPct.map { "\($0)" } ?? "nil")")
+            DebugLog.log("fetch: ok net=\(stats.net) made=\(stats.made) lost=\(stats.lost) units=\(stats.units) roi=\(stats.roiPct.map { "\($0)" } ?? "nil") margin=\(stats.marginPct.map { "\($0)" } ?? "nil") leftOutSales=\(stats.excludedRevenue.map { "\($0)" } ?? "0")")
             return stats
         } catch {
             DebugLog.log(isCancellation(error) ? "fetch: cancelled (screen changed, harmless)"
@@ -216,8 +217,14 @@ public enum StatsFetcher {
         var roi = profit?["roi"].flatMap(number)
         if margin == nil, revenue != 0 { margin = net / revenue * 100 }
         if roi == nil, let cogs = b["cogs"].flatMap(number), cogs != 0 { roi = net / abs(cogs) * 100 }
+        // "Sales with no buy cost and FBM orders still waiting on a label are left out of every
+        // bucket" (Arbitrack). Keep the amount so the app can say so instead of just showing $0 made.
+        let ex = b["excludedFromProfit"] as? [String: Any]
+        let excluded = (ex?["revenueWithNoBuyCost"].flatMap(number) ?? 0)
+            + (ex?["fbmAwaitingLabelRevenue"].flatMap(number) ?? 0)
         return PNLStats(made: revenue, lost: revenue - net, net: net, units: Int(units),
-                        period: period, fetchedAt: Date(), roiPct: roi, marginPct: margin)
+                        period: period, fetchedAt: Date(), roiPct: roi, marginPct: margin,
+                        excludedRevenue: excluded > 0 ? excluded : nil)
     }
 
     /// Walks any JSON shape looking for familiar key names (case/underscore-insensitive).
