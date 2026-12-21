@@ -35,15 +35,14 @@ public enum ArbitrackOAuth {
     }
 
     private static let key = "oauth.v1"
-    private static var defaults: UserDefaults { UserDefaults(suiteName: appGroupID) ?? .standard }
 
     public static func load() -> Tokens? {
-        guard let d = defaults.data(forKey: key) else { return nil }
+        guard let d = SharedStore.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(Tokens.self, from: d)
     }
 
     static func save(_ t: Tokens) {
-        if let d = try? JSONEncoder().encode(t) { defaults.set(d, forKey: key) }
+        if let d = try? JSONEncoder().encode(t) { SharedStore.set(d, forKey: key) }
     }
 
     public static var isSignedIn: Bool { load()?.refreshToken != nil || load()?.accessToken != nil }
@@ -218,8 +217,13 @@ public enum ArbitrackOAuth {
         let http = resp as? HTTPURLResponse
         let code = http?.statusCode ?? 0
         let ray = http?.value(forHTTPHeaderField: "cf-ray").map { " cf-ray=\($0)" } ?? ""
-        DebugLog.log("auth ← \(code) \(path)\(ray) body: \(DebugLog.snippet(data))")
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if path.hasSuffix("/token") && (200..<300).contains(code) {
+            // Never log a token response body, only which fields came back.
+            DebugLog.log("auth ← \(code) \(path)\(ray) fields: \(json.keys.sorted().joined(separator: ", ")), expires_in: \(json["expires_in"] ?? "n/a")")
+        } else {
+            DebugLog.log("auth ← \(code) \(path)\(ray) body: \(DebugLog.snippet(data))")
+        }
         guard (200..<300).contains(code) else {
             let msg = (json["error_description"] as? String) ?? (json["error"] as? String)
                 ?? String(decoding: data, as: UTF8.self)

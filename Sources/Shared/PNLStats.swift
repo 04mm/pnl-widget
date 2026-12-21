@@ -21,13 +21,13 @@ public struct PNLStats: Codable, Equatable {
     private static var defaults: UserDefaults { UserDefaults(suiteName: appGroupID) ?? .standard }
 
     public static func cached(for period: StatsPeriod) -> PNLStats? {
-        guard let data = defaults.data(forKey: cacheKey + period.rawValue) else { return nil }
+        guard let data = SharedStore.data(forKey: cacheKey + period.rawValue) else { return nil }
         return try? JSONDecoder().decode(PNLStats.self, from: data)
     }
 
     public func cache() {
         if let data = try? JSONEncoder().encode(self) {
-            Self.defaults.set(data, forKey: Self.cacheKey + period.rawValue)
+            SharedStore.set(data, forKey: Self.cacheKey + period.rawValue)
         }
     }
 }
@@ -59,57 +59,97 @@ public enum StatsFetcher {
         }
     }
 
+    /// Fetches the period chosen in settings and caches it for the widget.
     public static func fetch(settings: AppSettings) async throws -> PNLStats {
-        DebugLog.log("fetch: start (\(settings.period.rawValue), tool \(settings.toolName))")
+        let r = range(for: settings.period)
+        return try await fetch(settings: settings, start: r.start, end: r.end, period: settings.period, cache: true)
+    }
+
+    /// Fetches any month (first day of `month`'s month through its last day, or today if that's sooner).
+    /// Used by the Past months screen; not cached.
+    public static func fetchMonth(settings: AppSettings, month: Date) async throws -> PNLStats {
+        let cal = arbitrackCalendar
+        let start = cal.date(from: cal.dateComponents([.year, .month], from: month))!
+        let last = cal.date(byAdding: DateComponents(month: 1, day: -1), to: start)!
+        return try await fetch(settings: settings, start: start, end: min(last, Date()),
+                               period: .month, cache: false)
+    }
+
+    private static func fetch(settings: AppSettings, start: Date, end: Date,
+                              period: StatsPeriod, cache: Bool) async throws -> PNLStats {
+        let args = ["startDate": ymd(start), "endDate": ymd(end)]
+        DebugLog.log("fetch: start (\(period.rawValue) \(args["startDate"]!)..\(args["endDate"]!), tool \(settings.toolName))")
         do {
-            let stats = try await fetchInner(settings: settings)
+            let stats = try await fetchInner(settings: settings, arguments: args, period: period, cache: cache)
             DebugLog.log("fetch: ok net=\(stats.net) made=\(stats.made) lost=\(stats.lost) units=\(stats.units) roi=\(stats.roiPct.map { "\($0)" } ?? "nil") margin=\(stats.marginPct.map { "\($0)" } ?? "nil")")
             return stats
         } catch {
-            DebugLog.log("fetch: FAILED \(error.localizedDescription)")
+            DebugLog.log(isCancellation(error) ? "fetch: cancelled (screen changed, harmless)"
+                                               : "fetch: FAILED \(error.localizedDescription)")
             throw error
         }
     }
 
-    private static func fetchInner(settings: AppSettings) async throws -> PNLStats {
+    /// True for "the request was cancelled because the screen moved on", which isn't a real error.
+    public static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let u = error as? URLError, u.code == .cancelled { return true }
+        return (error as NSError).domain == NSURLErrorDomain && (error as NSError).code == NSURLErrorCancelled
+    }
+
+    private static func fetchInner(settings: AppSettings, arguments: [String: Any],
+                                   period: StatsPeriod, cache: Bool) async throws -> PNLStats {
         let payload: Any
         switch settings.mode {
         case .mcp:
             let client = try MCPClient(settings: settings)
             try await client.connect()
-            payload = try await client.callTool(name: settings.toolName,
-                                                arguments: arguments(for: settings.period))
+            payload = try await client.callTool(name: settings.toolName, arguments: arguments)
         case .json:
             payload = try await fetchJSON(settings: settings)
         }
-        guard var stats = parse(payload, period: settings.period) else {
+        guard var stats = parse(payload, period: period) else {
             let raw = (try? JSONSerialization.data(withJSONObject: payload)).map { String(decoding: $0, as: UTF8.self) }
                 ?? String(describing: payload)
             throw FetchError.unrecognized(raw)
         }
         stats.fetchedAt = Date()
-        stats.cache()
+        if cache { stats.cache() }
         return stats
     }
 
-    /// Arbitrack's days are America/Los_Angeles, so "today" and "this month" are computed there.
+    /// Arbitrack's days are America/Los_Angeles, so "today" and months are computed there.
     public static let arbitrackTimeZone = TimeZone(identifier: "America/Los_Angeles")!
 
-    /// Arguments for get_pnl_summary: {"startDate": "yyyy-MM-dd", "endDate": "yyyy-MM-dd"}, both inclusive.
-    /// Day = today..today, Month = 1st of this month..today.
-    static func arguments(for period: StatsPeriod) -> [String: Any] {
+    public static var arbitrackCalendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = arbitrackTimeZone
+        return cal
+    }
+
+    /// get_pnl_summary takes {"startDate": "yyyy-MM-dd", "endDate": "yyyy-MM-dd"}, both inclusive.
+    /// Day = today..today, This Month = 1st..today, Last Month = whole previous month.
+    static func range(for period: StatsPeriod) -> (start: Date, end: Date) {
+        let cal = arbitrackCalendar
         let now = Date()
-        let start = period == .day
-            ? cal.startOfDay(for: now)
-            : cal.date(from: cal.dateComponents([.year, .month], from: now))!
+        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: now))!
+        switch period {
+        case .day: return (cal.startOfDay(for: now), now)
+        case .month: return (monthStart, now)
+        case .lastMonth:
+            let start = cal.date(byAdding: .month, value: -1, to: monthStart)!
+            let end = cal.date(byAdding: .day, value: -1, to: monthStart)!
+            return (start, end)
+        }
+    }
+
+    static func ymd(_ d: Date) -> String {
         let f = DateFormatter()
-        f.calendar = cal
+        f.calendar = arbitrackCalendar
         f.timeZone = arbitrackTimeZone
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        return ["startDate": f.string(from: start), "endDate": f.string(from: now)]
+        return f.string(from: d)
     }
 
     static func fetchJSON(settings: AppSettings) async throws -> Any {
@@ -220,8 +260,12 @@ public enum StatsFetcher {
     }
 
     private static func number(_ v: Any) -> Double? {
-        if v is Bool { return nil }
-        if let n = v as? NSNumber { return n.doubleValue }
+        // Note: `v is Bool` is also true for a JSON 0 or 1 (NSNumber bridging), which made a
+        // revenue of exactly 0 look "missing". Check for a real boolean instead.
+        if let n = v as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.doubleValue
+        }
         if let s = v as? String {
             let cleaned = s.filter { "0123456789.-".contains($0) }
             return cleaned.isEmpty ? nil : Double(cleaned)

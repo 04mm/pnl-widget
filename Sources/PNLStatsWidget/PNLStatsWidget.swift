@@ -24,7 +24,7 @@ struct PNLProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PNLEntry>) -> Void) {
         Task {
             let settings = AppSettings.load()
-            DebugLog.log("widget: timeline refresh (family \(context.family), app group \(DebugLog.appGroupWorks ? "ok" : "MISSING"), signed in \(ArbitrackOAuth.isSignedIn))")
+            DebugLog.log("widget: timeline refresh (family \(context.family), storage \(SharedStore.backend.rawValue), group \(appGroupID), signed in \(ArbitrackOAuth.isSignedIn))")
             var stats: PNLStats?
             var error: String?
             do {
@@ -32,7 +32,7 @@ struct PNLProvider: TimelineProvider {
             } catch let e {
                 // Fall back to the last good numbers, but not yesterday's numbers for "Today".
                 if let cached = PNLStats.cached(for: settings.period),
-                   settings.period == .month || Calendar.current.isDateInToday(cached.fetchedAt) {
+                   settings.period != .day || Calendar.current.isDateInToday(cached.fetchedAt) {
                     stats = cached
                 }
                 error = e.localizedDescription
@@ -131,8 +131,13 @@ struct PNLWidgetView: View {
                 Text("PNL").font(.system(size: 13, weight: .bold, design: .rounded))
             }
             Spacer()
-            Text(entry.error == nil ? "Open the app to sign in" : "Couldn't load")
+            Text(SharedStore.backend == .local ? "Widget can't see the app's data"
+                 : entry.error == nil ? "Open the app to sign in" : "Couldn't load")
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
+            if SharedStore.backend == .local {
+                Text("The sideloading tool didn't grant shared storage. App → Settings → Copy debug report.")
+                    .font(.system(size: 10)).foregroundStyle(Theme.inkSoft).lineLimit(3)
+            }
             if let e = entry.error {
                 Text(e).font(.system(size: 10)).foregroundStyle(Theme.inkSoft).lineLimit(3)
             }
@@ -144,7 +149,7 @@ struct PNLWidgetView: View {
 
     private var inline: some View {
         if let s = entry.stats {
-            return Text("\(s.period == .day ? "Today" : "Month") \(money(s.net, entry.currency, compact: true)) · \(s.units) sold")
+            return Text("\(s.period.label) \(money(s.net, entry.currency, compact: true)) · \(s.units) sold")
         }
         return Text("PNL: open app")
     }
@@ -152,7 +157,7 @@ struct PNLWidgetView: View {
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let s = entry.stats {
-                Text(s.period == .day ? "TODAY" : "THIS MONTH").font(.system(size: 10, weight: .semibold))
+                Text(s.period.label.uppercased()).font(.system(size: 10, weight: .semibold))
                     .widgetAccentable()
                 Text(money(s.net, entry.currency, compact: true))
                     .font(.system(size: 20, weight: .bold, design: .rounded)).minimumScaleFactor(0.6)
@@ -185,7 +190,7 @@ struct PNLWidgetView: View {
 
     private func topBar(_ s: PNLStats) -> some View {
         HStack(spacing: 4) {
-            Text(s.period == .day ? "TODAY" : "MONTH")
+            Text(s.period.tag)
                 .font(.system(size: 9, weight: .bold)).tracking(0.8)
                 .padding(.horizontal, 6).padding(.vertical, 2.5)
                 .background(Capsule().fill(Color.white.opacity(0.12)))

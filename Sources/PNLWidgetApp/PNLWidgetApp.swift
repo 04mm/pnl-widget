@@ -35,6 +35,7 @@ struct DashboardView: View {
                         if signedIn || !settings.apiKey.isEmpty {
                             heroCard
                             statGrid
+                            pastMonthsLink
                             footer
                         } else {
                             signInCard
@@ -68,7 +69,7 @@ struct DashboardView: View {
             }
             .task {
                 let info = Bundle.main.infoDictionary ?? [:]
-                DebugLog.log("app: launched v\(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?")), signed in \(signedIn), app group \(DebugLog.appGroupWorks ? "ok" : "MISSING")")
+                DebugLog.log("app: launched v\(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?")), signed in \(signedIn), storage \(SharedStore.backend.rawValue), group \(appGroupID)")
                 stats = PNLStats.cached(for: settings.period)
                 if signedIn { await refresh() }
             }
@@ -78,6 +79,30 @@ struct DashboardView: View {
 
     // MARK: Pieces
 
+    private var pastMonthsLink: some View {
+        NavigationLink {
+            PastMonthsView(settings: settings)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.units)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Theme.units.opacity(0.16)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Past months").font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.ink)
+                    Text("Net, ROI and units for the last 12 months")
+                        .font(.system(size: 12)).foregroundStyle(Theme.inkFaint)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Theme.inkFaint)
+            }
+            .padding(14)
+            .glassCard()
+        }
+        .buttonStyle(.plain)
+    }
+
     private var periodToggle: some View {
         HStack(spacing: 4) {
             ForEach(StatsPeriod.allCases) { p in
@@ -86,6 +111,7 @@ struct DashboardView: View {
                 } label: {
                     Text(p.label)
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
                         .foregroundStyle(settings.period == p ? Color.black : Theme.inkSoft)
@@ -105,7 +131,7 @@ struct DashboardView: View {
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(settings.period == .day ? "NET PROFIT TODAY" : "NET PROFIT THIS MONTH")
+                Text("NET PROFIT " + settings.period.label.uppercased())
                     .font(.system(size: 11, weight: .bold)).tracking(1.4)
                     .foregroundStyle(Theme.inkFaint)
                 Spacer()
@@ -216,12 +242,17 @@ struct DashboardView: View {
     private func refresh() async {
         busy = true
         defer { busy = false }
+        let requested = settings.period
         do {
             let fresh = try await StatsFetcher.fetch(settings: settings)
+            // Tapping between periods quickly: ignore answers for a period no longer selected.
+            guard requested == settings.period else { return }
             withAnimation(.spring(duration: 0.5)) { stats = fresh }
             status = nil
             WidgetCenter.shared.reloadAllTimelines()
         } catch {
+            // A cancelled request just means the screen moved on: not an error worth showing.
+            if StatsFetcher.isCancellation(error) || requested != settings.period { return }
             stats = PNLStats.cached(for: settings.period)
             status = error.localizedDescription
         }
@@ -370,6 +401,91 @@ struct SettingsView: View {
         } catch {
             status = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Past months
+
+struct PastMonthsView: View {
+    let settings: AppSettings
+    @State private var rows: [Date: Result<PNLStats, Error>] = [:]
+
+    /// The 12 months before this one, newest first (Pacific time, like Arbitrack).
+    private var months: [Date] {
+        let cal = StatsFetcher.arbitrackCalendar
+        let thisMonth = cal.date(from: cal.dateComponents([.year, .month], from: Date()))!
+        return (1...12).compactMap { cal.date(byAdding: .month, value: -$0, to: thisMonth) }
+    }
+
+    var body: some View {
+        ZStack {
+            Theme.background(net: nil).ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(months, id: \.self) { m in row(m) }
+                }
+                .padding(20)
+            }
+        }
+        .navigationTitle("Past months")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // One month at a time, newest first, so the top rows fill in quickly.
+            for m in months where rows[m] == nil {
+                do {
+                    rows[m] = .success(try await StatsFetcher.fetchMonth(settings: settings, month: m))
+                } catch {
+                    if StatsFetcher.isCancellation(error) { return }
+                    rows[m] = .failure(error)
+                }
+            }
+        }
+    }
+
+    private func title(_ m: Date) -> String {
+        let f = DateFormatter()
+        f.timeZone = StatsFetcher.arbitrackTimeZone
+        f.dateFormat = "MMMM yyyy"
+        return f.string(from: m)
+    }
+
+    @ViewBuilder
+    private func row(_ m: Date) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title(m)).font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                switch rows[m] {
+                case .success(let s):
+                    Text(money(s.net, settings.currencySymbol))
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.tint(for: s.net))
+                case .failure:
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                case nil:
+                    ProgressView().controlSize(.small).tint(Theme.inkSoft)
+                }
+            }
+            switch rows[m] {
+            case .success(let s):
+                HStack(spacing: 6) {
+                    PercentPill("ROI", s.roi, size: 11)
+                    PercentPill("Margin", s.margin, size: 11)
+                    Spacer()
+                    Text("↑\(money(s.made, settings.currencySymbol, compact: true))  ↓\(money(s.lost, settings.currencySymbol, compact: true))  \(s.units) sold")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.inkSoft).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                KeepBar(made: s.made, lost: s.lost)
+            case .failure(let e):
+                Text(e.localizedDescription).font(.footnote).foregroundStyle(Theme.loss).lineLimit(2)
+            case nil:
+                EmptyView()
+            }
+        }
+        .padding(14)
+        .glassCard()
     }
 }
 

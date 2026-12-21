@@ -56,7 +56,11 @@ public enum DebugLog {
         head += "time: \(timestamp())\n"
         head += "app: \(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?")), bundle \(Bundle.main.bundleIdentifier ?? "?")\n"
         head += "iOS: \(UIDevice.current.systemVersion), \(UIDevice.current.model)\n"
-        head += "app group: \(appGroupID) -> \(appGroupWorks ? "OK (widget can share data)" : "NOT AVAILABLE (widget can't see app data)")\n"
+        head += "app group: \(appGroupID) -> \(appGroupWorks ? "OK" : "NOT AVAILABLE")\n"
+        head += "shared storage: \(SharedStore.backend.rawValue)\(SharedStore.keychainGroup.map { " (\($0))" } ?? "")"
+        head += SharedStore.backend == .local ? " -> widget CAN'T see app data\n" : " -> widget can see app data\n"
+        head += "provisioning: profile \(Provisioning.profile == nil ? "missing" : "found"), team \(Provisioning.teamID ?? "?"), "
+        head += "app groups \(Provisioning.appGroups), keychain groups \(Provisioning.keychainGroups)\n"
         head += "signed in: \(ArbitrackOAuth.isSignedIn), client registered: \(tokens?.clientId != nil), "
         head += "refresh token: \(tokens?.refreshToken != nil), access expires: \(tokens?.expiresAt.map { timestamp($0) } ?? "n/a")\n"
         head += "mode: \(s.mode.rawValue), server: \(s.serverURL), tool: \(s.toolName), period: \(s.period.rawValue), manual token: \(!s.apiKey.isEmpty)\n"
@@ -75,8 +79,11 @@ public enum DebugLog {
 
     private static let redactions: [(NSRegularExpression, String)] = {
         let patterns: [(String, String)] = [
-            // JSON fields with secrets: "access_token":"abc" -> "access_token":"<redacted>"
-            (#""(access_token|refresh_token|id_token|code_verifier|client_secret|token|password)"\s*:\s*"[^"]*""#,
+            // Any JWT, anywhere (also catches tokens cut off mid-string): eyJ....eyJ....sig
+            (#"eyJ[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]*){0,2}"#, "<redacted-jwt>"),
+            // JSON fields with secrets, including values cut off before the closing quote
+            // (escaped quotes too, for JSON nested inside a JSON string).
+            (#"\\?"(access_token|refresh_token|id_token|code_verifier|client_secret|token|password)\\?"\s*:\s*\\?"[^"\\]*(\\?"|$)"#,
              "\"$1\":\"<redacted>\""),
             // Form / query params: code=abc&... -> code=<redacted>
             (#"\b(access_token|refresh_token|id_token|code|code_verifier|client_secret|state|code_challenge)=[^&\s"]+"#,
@@ -98,10 +105,11 @@ public enum DebugLog {
         return out
     }
 
-    /// First `max` characters of a response body, for the log.
+    /// First `max` characters of a response body, for the log. Redacts BEFORE truncating, so a
+    /// secret can never survive by being cut in half.
     public static func snippet(_ data: Data, max: Int = 400) -> String {
-        let text = String(decoding: data, as: UTF8.self)
-            .replacingOccurrences(of: "\n", with: " ")
+        let text = redact(String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\n", with: " "))
         return text.count > max ? String(text.prefix(max)) + "…" : text
     }
 }

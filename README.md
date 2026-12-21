@@ -1,6 +1,6 @@
 # PNL Widget
 
-An iPhone app and Home Screen widget that show your [Arbitrack](https://arbitrack.com) profit and loss: net profit, money made, money lost, units sold, ROI and margin. It shows today by default; switch to This Month in the app and the widget follows.
+An iPhone app and Home Screen widget that show your [Arbitrack](https://arbitrack.com) profit and loss: net profit, money made, money lost, units sold, ROI and margin. It shows today by default; switch to This Month or Last Month in the app and the widget follows. The app also has a Past months screen covering the last 12 months.
 
 Not affiliated with Arbitrack. It reads your data through Arbitrack's MCP server using your own sign-in, and is read-only (it only calls `get_pnl_summary`).
 
@@ -18,13 +18,17 @@ With a free Apple ID, sideloaded apps expire after 7 days; reinstall to renew.
 
 Settings (gear icon) → Troubleshooting → **Copy debug report**. Tokens and login codes are blanked out of the report, but it does contain your P&L numbers, so share it only with people you trust with them.
 
-If the widget only ever says "Open the app to sign in", check the report's `app group` line: if it says NOT AVAILABLE, the sideloading tool dropped the shared storage the widget needs.
+If the widget says "Widget can't see the app's data", check the report's `shared storage` and `provisioning` lines: the sideloading tool didn't grant the App Group (or a shared Keychain group) that the app and widget need to share the sign-in.
 
 ## Building
 
 Pushing to GitHub builds the IPA on a GitHub Actions macOS runner (see `.github/workflows/build-ipa.yml`): XcodeGen turns `project.yml` into an Xcode project, `xcodebuild` builds it unsigned, and the IPA is uploaded as a build artifact. The IPA is ad-hoc signed only; your sideloading tool signs it for your device.
 
 The repo also has an `xtool.yml` / `Package.swift` for building with [xtool](https://github.com/xtool-org/xtool) on Linux/WSL.
+
+## Credits
+
+Built with help from [Claude](https://claude.ai), Anthropic's AI assistant.
 
 Code layout:
 
